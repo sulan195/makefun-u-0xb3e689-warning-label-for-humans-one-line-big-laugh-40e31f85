@@ -218,21 +218,29 @@ class TestOutput(unittest.TestCase):
         import unittest.mock as mock
 
         with tempfile.TemporaryDirectory() as tmp:
-            with mock.patch("os.fdopen", side_effect=OSError("simulated disk failure")):
+            with mock.patch("builtins.open", side_effect=OSError("simulated disk failure")):
                 with mock.patch.dict(os.environ, {"MAKEFUN_OUTPUT_DIR": tmp}):
                     self.assertEqual(entry.main(), 1)
             self.assertEqual(os.listdir(tmp), [])
 
-    def test_failed_write_closes_descriptor(self):
-        import unittest.mock as mock
+    def test_entry_is_world_readable(self):
+        # Regression test for the round-1 run_completes rejection: the
+        # atomic-write version left entry.txt at mode 0600 (mkstemp),
+        # unreadable to the grader's scorer running as another user.
+        import stat
 
         with tempfile.TemporaryDirectory() as tmp:
-            before = set(os.listdir("/proc/self/fd"))
-            with mock.patch("os.fdopen", side_effect=OSError("simulated disk failure")):
-                with mock.patch.dict(os.environ, {"MAKEFUN_OUTPUT_DIR": tmp}):
-                    self.assertEqual(entry.main(), 1)
-            after = set(os.listdir("/proc/self/fd"))
-            self.assertEqual(before, after)
+            env = dict(os.environ, MAKEFUN_OUTPUT_DIR=tmp)
+            proc = subprocess.run(
+                [sys.executable, "main.py"],
+                cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                env=env, capture_output=True, text=True,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            mode = stat.S_IMODE(os.stat(os.path.join(tmp, "entry.txt")).st_mode)
+            self.assertEqual(mode, 0o644)
+            self.assertTrue(mode & stat.S_IRGRP)
+            self.assertTrue(mode & stat.S_IROTH)
 
 
 if __name__ == "__main__":
